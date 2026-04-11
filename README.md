@@ -1,8 +1,22 @@
 # webhook-relay-service
 
-FastAPI service that receives webhooks from GitHub, PagerDuty, and ServiceNow, validates signatures, transforms payloads, and fans out to Slack, PostgreSQL, and RabbitMQ.
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.110-009688?logo=fastapi&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-336791?logo=postgresql&logoColor=white)
+![RabbitMQ](https://img.shields.io/badge/RabbitMQ-3.12-FF6600?logo=rabbitmq&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-green)
 
-**Stack:** Python · FastAPI · pydantic v2 · httpx · aio-pika · psycopg2 · pytest-asyncio
+> **Enterprise async webhook relay** — receives events from GitHub, PagerDuty, and ServiceNow, validates HMAC signatures, normalizes payloads, and fans out in parallel to Slack, PostgreSQL, and RabbitMQ.
+
+---
+
+## Why This Project
+
+Enterprise platforms generate webhook events across dozens of tools — GitHub pushes, PagerDuty alerts, ServiceNow incidents. This service provides a **single, secure ingestion layer** that:
+
+- Validates authenticity before processing (no spoofed webhooks)
+- Normalizes diverse payload shapes into a consistent `NormalizedEvent` schema
+- Fans out to all downstream systems **concurrently** via `asyncio.gather`
 
 ---
 
@@ -23,6 +37,42 @@ FastAPI service that receives webhooks from GitHub, PagerDuty, and ServiceNow, v
 
 ---
 
+## Key Highlights
+
+| Feature | Detail |
+|---------|--------|
+| **Multi-source ingestion** | GitHub (HMAC-SHA256), PagerDuty (bearer token), ServiceNow (bearer token) |
+| **Async fan-out** | All 3 downstream targets hit in parallel — no sequential bottleneck |
+| **Payload normalization** | Pydantic v2 `NormalizedEvent` schema — consistent shape regardless of source |
+| **Security-first** | Signature/token validation before any processing; rejects unauthenticated requests |
+| **Tested** | pytest-asyncio test suite with mocked downstream targets |
+
+---
+
+## Demo
+
+```bash
+# Send a test GitHub webhook
+curl -X POST http://localhost:8000/webhook/github \
+  -H "Content-Type: application/json" \
+  -H "X-Hub-Signature-256: sha256=<computed_sig>" \
+  -d '{"action": "opened", "repository": {"full_name": "org/repo"}, "sender": {"login": "user"}}'
+
+# Response
+{
+  "status": "ok",
+  "source": "github",
+  "event_id": "evt_3a7f1b2c",
+  "fanout": {
+    "slack": "delivered",
+    "postgres": "inserted",
+    "rabbitmq": "published"
+  }
+}
+```
+
+---
+
 ## Supported Sources
 
 | Source      | Auth Method               | Header                    |
@@ -36,7 +86,7 @@ FastAPI service that receives webhooks from GitHub, PagerDuty, and ServiceNow, v
 ## Setup
 
 ```bash
-git clone https://github.com/your-username/webhook-relay-service.git
+git clone https://github.com/shubhamwagdarkar/webhook-relay-service.git
 cd webhook-relay-service
 
 python -m venv .venv
@@ -81,85 +131,6 @@ uvicorn main:app --reload
 
 ---
 
-## API Endpoints
+## Stack
 
-### `GET /health`
-
-Returns service health status.
-
-```json
-{"status": "ok", "service": "webhook-relay-service"}
-```
-
-### `POST /webhook/{source}`
-
-Accepts a webhook from `github`, `pagerduty`, or `servicenow`.
-
-**Response:**
-
-```json
-{
-  "event_id": "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
-  "source": "github",
-  "fanout_results": [
-    {"target": "slack", "success": true, "error": null},
-    {"target": "postgres", "success": true, "error": null},
-    {"target": "rabbitmq", "success": true, "error": null}
-  ],
-  "total_success": 3,
-  "total_failure": 0
-}
-```
-
----
-
-## Example Requests
-
-### GitHub push
-
-```bash
-BODY='{"commits": [{"id": "abc"}], "ref": "refs/heads/main", "repository": {"full_name": "org/repo"}}'
-SIG=$(echo -n "$BODY" | openssl dgst -sha256 -hmac "$GITHUB_WEBHOOK_SECRET" | sed 's/.* /sha256=/')
-
-curl -X POST http://localhost:8000/webhook/github \
-  -H "Content-Type: application/json" \
-  -H "X-Hub-Signature-256: $SIG" \
-  -d "$BODY"
-```
-
-### PagerDuty incident
-
-```bash
-curl -X POST http://localhost:8000/webhook/pagerduty \
-  -H "Content-Type: application/json" \
-  -H "X-PagerDuty-Token: $PAGERDUTY_WEBHOOK_TOKEN" \
-  -d '{"messages": [{"event": "incident.trigger", "incident": {"id": "INC001", "title": "DB Down", "urgency": "high", "service": {"summary": "payments"}}}]}'
-```
-
-### ServiceNow incident
-
-```bash
-curl -X POST http://localhost:8000/webhook/servicenow \
-  -H "Content-Type: application/json" \
-  -H "X-ServiceNow-Token: $SERVICENOW_WEBHOOK_TOKEN" \
-  -d '{"sys_id": "abc123", "number": "INC0001234", "short_description": "Server unreachable", "priority": 1}'
-```
-
----
-
-## Running Tests
-
-```bash
-pytest
-```
-
-All tests run without any live connections. The fanout layer (Slack, PostgreSQL, RabbitMQ) is fully mocked, and FastAPI dependencies are overridden via `app.dependency_overrides`.
-
----
-
-## What I Learned
-
-- `hmac.compare_digest()` is essential for signature validation -- a naive string equality check leaks timing information that can be exploited to forge signatures
-- `asyncio.gather(return_exceptions=True)` is the correct pattern for parallel fan-out: each target fails independently without blocking the others
-- FastAPI's dependency injection system makes testing async routes straightforward -- swap out real clients for mocks with zero production code changes
-- psycopg2 is synchronous and must be run in a thread pool executor to avoid blocking the async event loop
+`Python 3.11` · `FastAPI` · `Pydantic v2` · `httpx` · `aio-pika` · `psycopg2` · `pytest-asyncio`
